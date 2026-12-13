@@ -1,0 +1,23 @@
+# Python & virtual environments
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+*.egg-info/
+dist/
+build/
+
+# Secrets & local environment
+.env
+
+# Generated pipeline data (Bronze/Silver/Gold outputs)
+data/
+spark-warehouse/
+derby.log
+metastore_db/
+
+# IDE & OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
