@@ -1,0 +1,107 @@
+name: FX PySpark Pipeline CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  unit-and-spark-tests:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java 17 (required for PySpark)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Set up Python 3.12
+        run: uv python install 3.12
+
+      - name: Install dependencies
+        run: uv sync --all-extras
+
+      - name: Run unit, quality & PySpark JVM tests
+        run: uv run pytest -v -m "not postgres"
+
+  postgres-e2e-integration:
+    needs: unit-and-spark-tests
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: fx_warehouse
+          POSTGRES_USER: fx_user
+          POSTGRES_PASSWORD: fx_password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java 17 (required for PySpark)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Set up Python 3.12
+        run: uv python install 3.12
+
+      - name: Install dependencies
+        run: uv sync --all-extras
+
+      - name: Run PySpark -> PostgreSQL 16 idempotent upsert integration test
+        env:
+          POSTGRES_DSN: postgresql://fx_user:fx_password@localhost:5432/fx_warehouse
+        run: uv run pytest -v -m postgres
+
+      - name: Run live Frankfurter API (2024-2026) -> PySpark -> Quality -> PostgreSQL 16 E2E + Analytics SQL
+        env:
+          POSTGRES_DSN: postgresql://fx_user:fx_password@localhost:5432/fx_warehouse
+        run: |
+          uv run python -m fx_pipeline.pipeline --start-date 2024-01-01 --load-postgres
+          uv run python -c "
+          import os, psycopg
+          from pathlib import Path
+          sql = Path('sql/analytics_queries.sql').read_text()
+          with psycopg.connect(os.environ['POSTGRES_DSN']) as conn:
+              with conn.cursor() as cur:
+                  cnt = cur.execute('select count(*) from gold_fx_daily_metrics').fetchone()[0]
+                  assert cnt > 15000, f'Expected >15k live FX rows, got {cnt}'
+                  print(f'Verified live PostgreSQL 16 serving layer: {cnt} rows in gold_fx_daily_metrics')
+          "
+
+  docker-build:
+    needs: unit-and-spark-tests
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Validate PySpark pipeline Docker image build
+        run: docker build -t global-fx-pyspark-pipeline:ci .

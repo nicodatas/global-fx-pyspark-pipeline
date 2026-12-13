@@ -1,0 +1,36 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: fx-postgres-warehouse
+    environment:
+      POSTGRES_DB: "${POSTGRES_DB:-fx_warehouse}"
+      POSTGRES_USER: "${POSTGRES_USER:-fx_user}"
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:-fx_password}"
+    ports:
+      - "5432:5432"
+    volumes:
+      - fx_pgdata:/var/lib/postgresql/data
+      - ./sql/schema.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-fx_user} -d ${POSTGRES_DB:-fx_warehouse}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  fx-pipeline:
+    build: .
+    container_name: fx-pyspark-pipeline
+    depends_on:
+      postgres:
+        condition: service_healthy
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      FX_START_DATE: "${FX_START_DATE:-2000-01-01}"
+      POSTGRES_DSN: "postgresql://${POSTGRES_USER:-fx_user}:${POSTGRES_PASSWORD:-fx_password}@postgres:5432/${POSTGRES_DB:-fx_warehouse}"
+    volumes:
+      - ./data:/app/data
+
+volumes:
+  fx_pgdata:
