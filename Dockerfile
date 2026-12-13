@@ -19,4 +19,4 @@ COPY sql ./sql
 
 RUN uv pip install --no-cache .
 
-CMD ["python", "-m", "fx_pipeline.pipeline", "--start-date", "2015-01-01", "--load-postgres"]
+CMD ["python", "-m", "fx_pipeline.pipeline", "--load-postgres"]

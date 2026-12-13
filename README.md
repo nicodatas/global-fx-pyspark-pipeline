@@ -107,7 +107,7 @@ uv run python -m fx_pipeline.pipeline --incremental
 docker compose up --build
 
 # Run analytical queries against PostgreSQL 16
-docker compose exec postgres psql -U fx_user -d fx_warehouse -f /docker-entrypoint-initdb.d/01_schema.sql
+docker compose exec postgres psql -U fx_user -d fx_warehouse -f /opt/sql/analytics_queries.sql
 ```
 
 ## Author

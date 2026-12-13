@@ -87,12 +87,16 @@ jobs:
           uv run python -c "
           import os, psycopg
           from pathlib import Path
-          sql = Path('sql/analytics_queries.sql').read_text()
+          sql_text = Path('sql/analytics_queries.sql').read_text(encoding='utf-8')
+          queries = [q.strip() for q in sql_text.split(';') if q.strip()]
           with psycopg.connect(os.environ['POSTGRES_DSN']) as conn:
               with conn.cursor() as cur:
                   cnt = cur.execute('select count(*) from gold_fx_daily_metrics').fetchone()[0]
                   assert cnt > 15000, f'Expected >15k live FX rows, got {cnt}'
-                  print(f'Verified live PostgreSQL 16 serving layer: {cnt} rows in gold_fx_daily_metrics')
+                  for idx, query in enumerate(queries, start=1):
+                      rows = cur.execute(query).fetchall()
+                      assert len(rows) > 0, f'Analytics query #{idx} returned 0 rows'
+                  print(f'Verified live PostgreSQL 16 serving layer: {cnt} rows, {len(queries)}/4 analytical queries passed')
           "
 
   docker-build:
@@ -103,5 +107,14 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Validate PySpark pipeline Docker image build
-        run: docker build -t global-fx-pyspark-pipeline:ci .
+      - name: Validate Docker Compose pipeline & analytical SQL command end-to-end
+        run: |
+          docker compose config -q
+          docker compose up -d --build postgres
+          for i in $(seq 1 20); do
+            if docker compose exec -T postgres pg_isready -U fx_user -d fx_warehouse; then break; fi
+            sleep 2
+          done
+          FX_START_DATE=2026-10-01 docker compose run --rm fx-pipeline
+          docker compose exec -T postgres psql -U fx_user -d fx_warehouse -f /opt/sql/analytics_queries.sql
+          docker compose down -v
