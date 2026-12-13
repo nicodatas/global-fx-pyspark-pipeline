@@ -12,18 +12,18 @@ End-to-end batch data engineering pipeline ingesting **27 years of real European
 
 ## Pipeline Layers
 
-1. **Bronze — Chunked REST Ingestion (`src/fx_pipeline/extract.py`):**
+1. **Bronze: Chunked REST Ingestion (`src/fx_pipeline/extract.py`):**
    - Extracts `/v1/currencies` and `/v1/{start}..{end}?base=USD` in calendar-year chunks using `requests` with exponential backoff retries (`429/5xx`) and timeouts.
    - Tracks an incremental watermark (`data/bronze/_state/watermark.json`) with a 3-day revision lookback (`--incremental`) so daily runs only fetch new/updated dates and merge cleanly into the active year partition.
    - Writes atomic JSON partitions (`data/bronze/fx_rates/year=YYYY/fx_rates.json`) and skips unchanged payloads via SHA-256 checksums (`--force` to override).
-2. **Silver — PySpark Cleaning & Schema Enforcement (`src/fx_pipeline/spark_transform.py`):**
+2. **Silver: PySpark Cleaning & Schema Enforcement (`src/fx_pipeline/spark_transform.py`):**
    - Applies explicit PySpark `StructType` schemas with `DecimalType(18, 6)` precision (no `inferSchema`).
    - Filters non-positive rates, deduplicates on `(rate_date, base_currency, currency_code)` via `ROW_NUMBER()`, backfills retired historical ECB currencies into `dim_currencies`, and writes Hive-partitioned Parquet (`rate_year=YYYY`).
-3. **Gold — PySpark Window Analytics & Automated Quality Gate (`spark_transform.py`, `quality.py`):**
+3. **Gold: PySpark Window Analytics & Quality Gate (`spark_transform.py`, `quality.py`):**
    - **`gold_fx_daily_metrics`:** computes daily return `%` (`lag`), 7-day & 30-day moving averages (`rowsBetween`), 30-day rolling volatility (`stddev_samp`), 52-week rolling high/low, 30-day z-score, and `is_shock_day` (`|z_score_30d| >= 3.0` and `|daily_return_pct| >= 1.0%`).
    - **`gold_fx_monthly_summary`:** broadcast-joins `dim_currencies` for regional grouping (`LATAM`, `Europe`, `North America`, `Asia-Pacific`, `EMEA`) and aggregates chronological `open_rate`, `close_rate`, `avg_rate`, `min_rate`, `max_rate`, `monthly_return_pct`, and `shock_days_count`.
    - **16 Data Quality Checks (`quality.py`):** verifies non-empty tables, zero null keys, positive rates, composite uniqueness, Silver-to-Gold row parity, referential integrity against `dim_currencies`, and rolling/monthly bounds before loading PostgreSQL.
-4. **Serving Layer — PostgreSQL 16 (`src/fx_pipeline/load_postgres.py`, `sql/`):**
+4. **Serving Layer: PostgreSQL 16 (`src/fx_pipeline/load_postgres.py`, `sql/`):**
    - Applies [sql/schema.sql](sql/schema.sql) (primary keys, foreign keys, check constraints, and partial shock index).
    - Bulk-loads into temporary staging tables via `psycopg` `COPY` and executes atomic `INSERT ... ON CONFLICT DO UPDATE` upserts, plus audit tracking in `meta_pipeline_runs`.
    - Ready-to-run analytical SQL queries in [sql/analytics_queries.sql](sql/analytics_queries.sql).
