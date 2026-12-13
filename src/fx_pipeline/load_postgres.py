@@ -15,7 +15,20 @@ import psycopg
 
 logger = logging.getLogger(__name__)
 
-SCHEMA_SQL_PATH = Path(__file__).resolve().parents[2] / "sql" / "schema.sql"
+def _resolve_schema_sql_path(explicit_path: Path | None = None) -> Path:
+    """Locate sql/schema.sql across both editable dev checkouts and installed Docker containers."""
+    if explicit_path is not None:
+        return explicit_path
+    for candidate in (
+        Path.cwd() / "sql" / "schema.sql",
+        Path(__file__).resolve().parents[2] / "sql" / "schema.sql",
+    ):
+        if candidate.exists():
+            return candidate
+    return Path("sql/schema.sql")
+
+
+SCHEMA_SQL_PATH = _resolve_schema_sql_path()
 
 
 @dataclass(frozen=True)
@@ -58,7 +71,7 @@ def load_gold_to_postgres(
     start_date: str,
     end_date: str,
     duration_seconds: float = 0.0,
-    schema_sql_path: Path = SCHEMA_SQL_PATH,
+    schema_sql_path: Path | None = None,
 ) -> PostgresLoadResult:
     """Apply DDL and perform idempotent bulk upserts of Gold tables into PostgreSQL."""
     dim_df = _read_parquet(data_dir / "gold" / "dim_currencies")
@@ -68,7 +81,7 @@ def load_gold_to_postgres(
     run_id = str(uuid.uuid4())
     started_at = datetime.now(timezone.utc)
     shock_days = int(daily_df["is_shock_day"].astype(bool).sum())
-    ddl = schema_sql_path.read_text(encoding="utf-8")
+    ddl = _resolve_schema_sql_path(schema_sql_path).read_text(encoding="utf-8")
 
     with psycopg.connect(dsn) as conn:
         with conn.cursor() as cur:
