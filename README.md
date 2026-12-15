@@ -52,6 +52,13 @@ Running the full 27-year historical extraction and PySpark Medallion pipeline:
 
 ---
 
+## Scope & Design Trade-Offs
+
+- **Why PySpark at 255K rows:** 255,634 daily rows do not require distributed Spark — DuckDB or pandas could process this volume faster on a single laptop. PySpark was chosen deliberately to practice production Spark patterns (explicit `StructType` schemas, `DecimalType(18, 6)` precision, partitioned window functions, `broadcast` joins, and Hive-partitioned Parquet) with local JVM + CI execution at `$0` cloud cost.
+- **What changes at larger scale:** Moving from local `local[*]` to a multi-node cluster (EMR / Databricks), writing directly to cloud object storage (S3 / Delta Lake) instead of local Parquet, and scoping PostgreSQL loads to changed `rate_year` partitions rather than re-upserting the full 27-year history.
+
+---
+
 ## Real Issues Hit & Engineering Fixes
 
 - **Legacy retired ECB currencies breaking referential integrity:** Backfilling 27 years back to 2000 surfaced 15 currencies no longer returned by `/v1/currencies` (such as `ARS`, `HRK`, `RUB`, `BGN`, `CYP`, `GRD`, `LVL`, `LTL`, `MTL`, `SIT`, `SKK`). Added an explicit legacy dimension backfill in `spark_transform.py` so zero historical facts are dropped or orphaned.
